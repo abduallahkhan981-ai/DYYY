@@ -1315,21 +1315,37 @@ static BOOL DYYYShouldHandleSpeedFeatures(void) {
         return;
     }
 
-    static char kDYProgressBgKey;
-    NSArray *bgViews = objc_getAssociatedObject(self, &kDYProgressBgKey);
-    if (!bgViews) {
-        NSMutableArray *tmp = [NSMutableArray array];
-        for (UIView *subview in self.subviews) {
-            if ([subview class] == [UIView class]) {
-                [tmp addObject:subview];
+    // 每次布局都重新扫描：抖音会在复用/滑动时新增或重置黑色背景，只缓存第一次会漏清。
+    NSMutableArray *stack = [NSMutableArray arrayWithArray:self.subviews];
+    while (stack.count > 0) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if ([v isKindOfClass:NSClassFromString(@"AWEPlayInteractionElementMaskView")] ||
+            [v isKindOfClass:NSClassFromString(@"AWEGradientView")] ||
+            [v isKindOfClass:NSClassFromString(@"AWEHotSpotBlurView")] ||
+            [v isKindOfClass:[UIVisualEffectView class]]) {
+            v.hidden = YES;
+            continue;
+        }
+        if ([v class] == [UIView class] && v.frame.size.width >= 200) {
+            v.backgroundColor = [UIColor clearColor];
+            v.layer.backgroundColor = nil;
+            v.layer.borderColor = nil;
+            v.layer.shadowOpacity = 0;
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    // 父视图（互动层）的黑底只会露出一条边，一并清掉。
+    UIView *ancestor = self.superview;
+    for (int i = 0; ancestor && i < 6; i++) {
+        if (ancestor.superview && ancestor.frame.size.width >= 200 && ancestor.backgroundColor) {
+            CGFloat brightness = 1, alpha = 0;
+            if ([ancestor.backgroundColor getHue:NULL saturation:NULL brightness:&brightness alpha:&alpha] && brightness < 0.35 && alpha > 0.35) {
+                ancestor.backgroundColor = [UIColor clearColor];
+                ancestor.layer.backgroundColor = nil;
             }
         }
-        bgViews = [tmp copy];
-        objc_setAssociatedObject(self, &kDYProgressBgKey, bgViews, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    for (UIView *v in bgViews) {
-        v.backgroundColor = [UIColor clearColor];
+        ancestor = ancestor.superview;
     }
 }
 
@@ -6550,11 +6566,11 @@ static Class tabBarButtonClass = nil;
                 continue;
             }
             // 隐藏底栏背景
-            if ([subview isKindOfClass:barBackgroundClass] || ([subview isMemberOfClass:[UIView class]] && originalTabBarHeight > 0 && fabs(subview.frame.size.height - gCurrentTabBarHeight) < 0.1)) {
+            if ([subview isKindOfClass:barBackgroundClass] || ([subview isMemberOfClass:[UIView class]] && originalTabBarHeight > 0 && fabs(subview.frame.size.height - gCurrentTabBarHeight) < 3.0)) {
                 subview.hidden = shouldHideBackgrounds;
             }
             // 隐藏细分割线
-            if (subview.frame.size.height > 0 && subview.frame.size.height < 1 && subview.frame.size.width > 300) {
+            if (subview.frame.size.height > 0 && subview.frame.size.height <= 3 && subview.frame.size.width > 300) {
                 subview.hidden = enableFullScreen;
             }
         }
@@ -6622,11 +6638,11 @@ static Class tabBarButtonClass = nil;
                 continue;
             }
             // 隐藏底栏背景
-            if ([subview isKindOfClass:barBackgroundClass] || ([subview isMemberOfClass:[UIView class]] && originalTabBarHeight > 0 && fabs(subviewHeight - gCurrentTabBarHeight) < 0.1)) {
+            if ([subview isKindOfClass:barBackgroundClass] || ([subview isMemberOfClass:[UIView class]] && originalTabBarHeight > 0 && fabs(subviewHeight - gCurrentTabBarHeight) < 3.0)) {
                 subview.hidden = shouldHideBackgrounds;
             }
             // 隐藏细分割线
-            if (subviewHeight > 0 && subviewHeight < 1 && subview.frame.size.width > 300) {
+            if (subviewHeight > 0 && subviewHeight <= 3 && subview.frame.size.width > 300) {
                 subview.hidden = enableFullScreen;
             }
         }
@@ -7102,6 +7118,13 @@ static Class tabBarButtonClass = nil;
             %orig([UIColor clearColor]);
             return;
         }
+        if ([vc isKindOfClass:%c(AWEPlayInteractionViewController)] && backgroundColor && self.frame.size.width >= 200) {
+            CGFloat brightness = 1, alpha = 0;
+            if ([backgroundColor getHue:NULL saturation:NULL brightness:&brightness alpha:&alpha] && brightness < 0.35 && alpha > 0.35) {
+                %orig([UIColor clearColor]);
+                return;
+            }
+        }
     }
 
     %orig(backgroundColor);
@@ -7124,6 +7147,14 @@ static Class tabBarButtonClass = nil;
         UIViewController *vc = [DYYYUtils firstAvailableViewControllerFromView:self];
         if ([vc isKindOfClass:%c(AWEPlayInteractionViewController)]) {
             for (UIView *subview in self.subviews) {
+                if ([subview isKindOfClass:NSClassFromString(@"AWEPlayInteractionElementMaskView")] ||
+                    [subview isKindOfClass:NSClassFromString(@"AWEGradientView")] ||
+                    [subview isKindOfClass:NSClassFromString(@"AWEHotSpotBlurView")]) {
+                    if (subview.frame.size.width >= 200) {
+                        subview.hidden = YES;
+                    }
+                    continue;
+                }
                 if ([subview isKindOfClass:[UIView class]] && subview.backgroundColor && CGColorEqualToColor(subview.backgroundColor.CGColor, [UIColor blackColor].CGColor)) {
                     subview.hidden = YES;
                 }
@@ -7333,9 +7364,20 @@ static Class tabBarButtonClass = nil;
 
     NSString *currentReferString = self.referString;
 
-    BOOL useFullHeight = [currentReferString isEqualToString:@"general_search"] || [currentReferString isEqualToString:@"search_result"] || [currentReferString isEqualToString:@"search_ecommerce"] ||
+    BOOL useFullHeight = [currentReferString isEqualToString:@"others_homepage"] || [currentReferString isEqualToString:@"general_search"] || [currentReferString isEqualToString:@"search_result"] || [currentReferString isEqualToString:@"search_ecommerce"] ||
                          [currentReferString isEqualToString:@"close_friends_moment"] || [currentReferString isEqualToString:@"offline_mode"] || [currentReferString isEqualToString:@"challenge"] ||
                          [currentReferString isEqualToString:@"general_search_scan"] || currentReferString == nil;
+
+    if (!useFullHeight) {
+        // 从主页/详情页打开时父页面是详情控制器，底部已有评论栏，不能再减底栏高度。
+        for (UIViewController *ancestor = directParentVC; ancestor; ancestor = ancestor.parentViewController) {
+            if ([ancestor isKindOfClass:NSClassFromString(@"AWEAwemeDetailTableViewController")] ||
+                [ancestor isKindOfClass:NSClassFromString(@"AWEMixVideoPanelDetailTableViewController")]) {
+                useFullHeight = YES;
+                break;
+            }
+        }
+    }
 
     if (!useFullHeight && [currentReferString isEqualToString:@"co_play_watch"]) {
         Class richContentVCClass = NSClassFromString(@"AWEFriendsImpl.RichContentNewListViewController");
